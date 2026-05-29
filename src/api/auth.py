@@ -1,7 +1,13 @@
-"""JWT-based authentication helpers for the public API."""
+"""JWT-based authentication helpers for the public API.
+
+SECURITY: JWT_SECRET environment variable is REQUIRED (min 32 chars).
+The application will raise RuntimeError if JWT_SECRET is not set.
+"""
 
 from __future__ import annotations
 
+import logging
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -9,15 +15,29 @@ import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+logger = logging.getLogger(__name__)
 security = HTTPBearer(auto_error=False)
 
 
 class AuthManager:
-    """Utility class to create and validate JWT tokens."""
+    """Utility class to create and validate JWT tokens.
 
-    SECRET_KEY = "change-me-in-production"
-    ALGORITHM = "HS256"
-    REQUIRED = False
+    IMPORTANT: ``SECRET_KEY`` is loaded from the ``JWT_SECRET``
+    environment variable. If not set (and not in test env), RuntimeError
+    is raised to prevent accidental insecure deployment.
+    """
+
+    ALGORITHM: str = "HS256"
+    REQUIRED: bool = True  # SECURITY: Changed from False to True
+
+    # Load secret from environment (no fallback default)
+    _raw_secret: str = os.environ.get("JWT_SECRET", "")
+    if len(_raw_secret) < 32 and os.environ.get("ENVIRONMENT", "") != "test":
+        raise RuntimeError(
+            "JWT_SECRET environment variable must be set (min 32 characters). "
+            "Generate: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+        )
+    SECRET_KEY: str = _raw_secret
 
     @classmethod
     def configure(
@@ -26,9 +46,10 @@ class AuthManager:
         algorithm: Optional[str] = None,
         required: Optional[bool] = None,
     ) -> None:
-        if secret_key:
+        """Override class-level settings. Primarily used for testing."""
+        if secret_key is not None:
             cls.SECRET_KEY = secret_key
-        if algorithm:
+        if algorithm is not None:
             cls.ALGORITHM = algorithm
         if required is not None:
             cls.REQUIRED = required
@@ -59,7 +80,7 @@ class AuthManager:
         try:
             payload = jwt.decode(token, cls.SECRET_KEY, algorithms=[cls.ALGORITHM])
             return str(payload["sub"])
-        except jwt.ExpiredSignatureError as exc:  # pragma: no cover - depends on time
+        except jwt.ExpiredSignatureError as exc:  # pragma: no cover
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Token expirado",

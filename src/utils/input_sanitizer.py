@@ -1,5 +1,8 @@
-<<<<<<< HEAD
-"""Basic Input Sanitizer for security purposes."""
+"""Basic Input Sanitizer for security purposes.
+
+Phase 1 Fix: Keeps full security sanitization with corrected ordering
+(strip chars BEFORE html.escape to prevent &amp; from being stripped).
+"""
 
 from __future__ import annotations
 
@@ -9,9 +12,18 @@ from typing import Dict
 
 
 class InputSanitizer:
-    """Provide minimal protection against malicious input patterns."""
+    """Provide protection against malicious input patterns.
 
-    def __init__(self) -> None:
+    Sanitisation pipeline (order matters):
+        1. Length truncation (prevent resource exhaustion)
+        2. Strip disallowed characters
+        3. Remove suspicious regex patterns
+        4. HTML-escape remaining content
+        5. Collapse whitespace
+    """
+
+    def __init__(self, max_length: int = 1000) -> None:
+        self.max_length = max_length
         self.suspicious_patterns = [
             r"<script.*?>.*?</script>",
             r"javascript:",
@@ -23,11 +35,13 @@ class InputSanitizer:
             r"<\?php",
             r"\.\./",
             r"\.\.\\",
-            r"(\b)(select|insert|update|delete|drop|create)(\b)",
             r"(\\x[0-9a-fA-F]{2})+",
         ]
         self.allowed_chars = (
-            r"a-zA-Z0-9áéíóúâêîôûãõàèìòùçÁÉÍÓÚÂÊÎÔÛÃÕÀÈÌÒÙÇ\s\.,\-_:\\;\?\!@#\$%&\*\(\)\[\]\{\}&;"
+            r"a-zA-Z0-9"
+            r"áéíóúâêîôûãõàèìòùç"
+            r"ÁÉÍÓÚÂÊÎÔÛÃÕÀÈÌÒÙÇ"
+            r"\s\.,\-_:;?!@#\$%&\*\(\)\[\]\{\}\&;"
         )
 
     def sanitize_text(self, text: str) -> str:
@@ -36,13 +50,22 @@ class InputSanitizer:
         if not text or not isinstance(text, str):
             return ""
 
-        sanitized = text
-        for pattern in self.suspicious_patterns:
-            sanitized = re.sub(pattern, "[REMOVED]", sanitized, flags=re.IGNORECASE | re.DOTALL)
+        # 1. Truncate first to prevent DoS on regex
+        sanitized = text[:self.max_length]
 
-        sanitized = html.escape(sanitized)
+        # 2. Remove suspicious patterns FIRST (before char stripping)
+        for pattern in self.suspicious_patterns:
+            sanitized = re.sub(
+                pattern, "[REMOVED]", sanitized, flags=re.IGNORECASE | re.DOTALL
+            )
+
+        # 3. Strip disallowed characters
         sanitized = re.sub(f"[^{self.allowed_chars}]", "", sanitized)
-        sanitized = sanitized[:1000]
+
+        # 4. HTML-escape remaining content
+        sanitized = html.escape(sanitized)
+
+        # 5. Collapse whitespace and trim
         sanitized = re.sub(r"\s+", " ", sanitized).strip()
         return sanitized
 
@@ -74,41 +97,4 @@ class InputSanitizer:
         }
 
 
-if __name__ == "__main__":  # pragma: no cover - manual smoke test
-    sanitizer = InputSanitizer()
-    for sample in [
-        "Normal text without issues",
-        "<script>alert('xss')</script>Malicious text",
-        "SELECT * FROM users; DROP TABLE users",
-        "Texto com acentuação: áéíóú",
-        "Path traversal: ../../../etc/passwd",
-    ]:
-        result = sanitizer.validate_and_sanitize(sample)
-        print(sample)
-        print(result)
-=======
-from __future__ import annotations
-
-import re
-from typing import Any
-
-
-class InputSanitizer:
-    """Utility helper to normalize user input before processing."""
-
-    _whitespace_re = re.compile(r"\s+")
-
-    def sanitize_text(self, value: Any) -> str:
-        """Return a normalized string representation of *value*.
-
-        The sanitizer lowercases repeated whitespace and strips leading/trailing
-        spaces while preserving accentuated characters.
-        """
-
-        if value is None:
-            return ""
-        text = str(value)
-        text = text.strip()
-        text = self._whitespace_re.sub(" ", text)
-        return text
->>>>>>> origin/codex/implementar-central-de-inteligencia-juridica
+__all__ = ["InputSanitizer"]
